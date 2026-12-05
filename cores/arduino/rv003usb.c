@@ -145,6 +145,19 @@ void usb_pid_handle_in( uint32_t addr, uint8_t * data, uint32_t endp, uint32_t u
 	{
 		usb_send_empty( sendtok );
 
+		// Signal a disconnect (SE0) before the reset: with the D- pull-up tied
+		// to 3V3 (UIAPduino), the host would not notice the reset otherwise and
+		// would only re-enumerate after the bootloader has timed out.
+		{
+			GPIO_TypeDef * usbgpio = (GPIO_TypeDef *)USB_GPIO_BASE;
+			Delay_Ms( 1 );
+			usbgpio->BCR = USB_DMASK;
+			usbgpio->CFGLR = ( usbgpio->CFGLR & ~( ( 0xf << ( 4 * USB_PIN_DP ) ) | ( 0xf << ( 4 * USB_PIN_DM ) ) ) )
+				| ( ( GPIO_Speed_50MHz | GPIO_CNF_OUT_PP ) << ( 4 * USB_PIN_DP ) )
+				| ( ( GPIO_Speed_50MHz | GPIO_CNF_OUT_PP ) << ( 4 * USB_PIN_DM ) );
+			Delay_Ms( 20 );
+		}
+
 		// Initiate boot into bootloader
 		FLASH->BOOT_MODEKEYR = FLASH_KEY1;
 		FLASH->BOOT_MODEKEYR = FLASH_KEY2;
