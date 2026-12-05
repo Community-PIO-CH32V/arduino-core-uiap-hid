@@ -1,0 +1,17 @@
+{
+  "name": "framework-arduino-uiap-hid",
+  "version": "1.2.18",
+  "description": "UIAPduino HID Arduino core for the CH32V003 (rv003usb WebHID / keyboard / mouse / terminal, ch32fun runtime), by tarosay, based on openwch/arduino_core_ch32",
+  "keywords": [
+    "framework",
+    "arduino",
+    "ch32v003",
+    "uiapduino",
+    "webhid"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Community-PIO-CH32V/arduino-core-uiap-hid"
+  }
+}

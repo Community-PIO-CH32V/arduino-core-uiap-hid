@@ -1,223 +1,143 @@
-# Copyright 2023-present Maximilian Gerhardt <maximilian.gerhardt@rub.de>
+# PlatformIO build script for the UIAPduino HID core (CH32V003 with
+# rv003usb software USB and ch32fun runtime). It follows platform.txt and the
+# HID ProMicro CH32V003 entry of boards.txt; the Arduino IDE menus are
+# platformio.ini options:
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
+#   board_build.uiap.usb    = webhid (default) | kbd | kbdweb | terminal | nousb
+#   board_build.uiap.serial = none (default, UIAPSerial) | uart1 (HardwareSerial)
+#   board_build.uiap.pwm    = default (TIM2 on pin 2) | remap3 (pins 9/15/16)
+#   board_build.uiap.rtlib  = none (default, ch32fun) | nano (newlib nano)
+#   board_build.f_cpu       = 48000000L (default) | 24000000L
 #
-#    http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# Optimization is -Os with LTO, like the IDE's default.
 
-"""
-Arduino
-
-Arduino Wiring-based Framework allows writing cross-platform software to
-control devices attached to a wide range of Arduino boards to create all
-kinds of creative coding, interactive objects, spaces or physical experiences.
-
-http://arduino.cc/en/Reference/HomePage
-"""
-
-from os.path import isdir, join
 import sys
+from os.path import isdir, join
 
 from SCons.Script import DefaultEnvironment
-
-IS_MAC = sys.platform.startswith("darwin")
 
 env = DefaultEnvironment()
 platform = env.PioPlatform()
 board = env.BoardConfig()
-mcu = env.BoardConfig().get("build.mcu")
-if mcu.startswith("ch32x03"):
-    chip_series: str = board.get("build.series", "").upper()
-else:
-    chip_series: str = board.get("build.series", "")[0:-1].upper() + "x"
-variant_h = board.get("build.arduino.openwch.variant_h")
 
-FRAMEWORK_DIR = platform.get_package_dir("framework-arduino-openwch-ch32")
+if not str(board.get("build.mcu", "")).lower().startswith("ch32v003"):
+    sys.stderr.write("Error: the UIAPduino HID core (board_build.core = uiap_hid) "
+                     "only supports the CH32V003, not %s\n" % board.get("build.mcu", ""))
+    env.Exit(1)
+
+FRAMEWORK_DIR = platform.get_package_dir("framework-arduino-uiap-hid")
 assert isdir(FRAMEWORK_DIR)
+CORE_DIR = join(FRAMEWORK_DIR, "cores", "arduino")
+SYSTEM_DIR = join(FRAMEWORK_DIR, "system", "CH32V00x")
+VARIANT_DIR = join(FRAMEWORK_DIR, "variants", "CH32V00x", "CH32V003F4")
+
+
+def menu(option, choices, default):
+    value = board.get("build.uiap.%s" % option, default)
+    if value not in choices:
+        sys.stderr.write("Error: board_build.uiap.%s = %s is not one of %s\n"
+                         % (option, value, ", ".join(choices)))
+        env.Exit(1)
+    return choices[value]
+
+
+usb_defines = menu("usb", {
+    "webhid": ["UIAP_WEBHID_ONLY"],
+    "kbd": ["UIAP_COMPOSITE_HID"],
+    "kbdweb": ["UIAP_COMPOSITE_HID", "UIAP_WEBHID"],
+    "terminal": ["UIAP_USB_TERMINAL"],
+    "nousb": ["UIAP_NO_USB"],
+}, "webhid")
+serial_defines = menu("serial", {
+    "none": [],
+    "uart1": [("SERIAL_UART_INSTANCE", 1)],
+}, "none")
+pwm_defines = menu("pwm", {
+    "default": [],
+    "remap3": ["PWMMIN_TIM2_REMAP3"],
+}, "default")
+rtlib_ldflags = menu("rtlib", {
+    "none": [],
+    "nano": ["--specs=nano.specs", "--specs=nosys.specs"],
+}, "none")
+
+f_cpu = int(str(board.get("build.f_cpu", "48000000L")).rstrip("L"))
+if f_cpu not in (48000000, 24000000):
+    sys.stderr.write("Error: the UIAPduino HID core runs at 48 or 24 MHz, not %d Hz\n" % f_cpu)
+    env.Exit(1)
+clock_define = "SYSCLK_FREQ_%dMHz_HSI" % (f_cpu // 1000000)
 
 machine_flags = [
     "-march=%s" % board.get("build.march"),
     "-mabi=%s" % board.get("build.mabi"),
     "-msmall-data-limit=8",
-    "-msave-restore",
+]
+common_flags = machine_flags + [
+    "-fmessage-length=0",
+    "-fsigned-char",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fno-common",
+    "-Os",
+    "-flto",
+    "-Wunused",
+    "-Wuninitialized",
 ]
 
 env.Append(
     ASFLAGS=machine_flags,
-    ASPPFLAGS=[
-        "-x", "assembler-with-cpp"
-    ],
-
-    CFLAGS=[
-        "-std=gnu99"
-    ],
-
-    CCFLAGS=machine_flags + [
-        "-Os",
-        "-Wall",
-        "-fmessage-length=0",
-        "-fsigned-char",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-fno-common",
-        #"-flto",
-    ],
-
+    ASPPFLAGS=["-x", "assembler-with-cpp"],
+    CCFLAGS=common_flags,
+    CFLAGS=["-std=gnu99"],
     CXXFLAGS=[
+        "-std=gnu++14",
         "-fno-threadsafe-statics",
         "-fno-rtti",
         "-fno-exceptions",
         "-fno-use-cxa-atexit",
         "-fpermissive",
-        "-std=gnu++14"
     ],
-
-    LINKFLAGS=machine_flags + [
-        "-Os",
-        "-fmessage-length=0",
-        "-fsigned-char",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-fno-common",
-        "-Wl,--gc-sections",
-        #"-flto",
-        "--specs=nosys.specs",
-        "--specs=nano.specs",
-        "-nostartfiles",
-        '-Wl,-Map="%s"' % join("${BUILD_DIR}", "${PROGNAME}.map")
-    ],
-
-    CPPDEFINES= [
+    CPPDEFINES=[
         ("ARDUINO", 10808),
-        ("ARDUINO_ARCH_CH32V"),
-        ("ARDUINO_ARCH_CH32"),
-        ("VARIANT_H", env.StringifyMacro(variant_h)),
-        chip_series,
-        "NDEBUG"
-    ],
-
-    # LIBS is handled in _LIBFLAGS below
-
-    LIBSOURCE_DIRS=[
-        join(FRAMEWORK_DIR, "libraries")
-    ],
-
+        "ARDUINO_ARCH_CH32",
+        "CH32V00x",
+        "CH32V003F4",
+        "CH32V003",
+        "CPLUSPLUS",
+        ("VARIANT_H", env.StringifyMacro("variant_CH32V003F4.h")),
+        (clock_define, f_cpu),
+        ("F_CPU", f_cpu),
+        "NDEBUG",
+    ] + usb_defines + serial_defines + pwm_defines,
     CPPPATH=[
-        join(FRAMEWORK_DIR, "cores", "arduino"),
-        join(FRAMEWORK_DIR, "cores", "arduino", "avr"),
-        join(FRAMEWORK_DIR, "cores", "arduino", "ch32"),
-        join(FRAMEWORK_DIR, "cores", "arduino", "ch32", "lib"),
-        join(FRAMEWORK_DIR, "system", chip_series, "USER"),
-        join(FRAMEWORK_DIR, "system", chip_series, "SRC", "Core"),
-        join(FRAMEWORK_DIR, "system", chip_series, "SRC", "Debug"),
-        join(FRAMEWORK_DIR, "system", chip_series, "SRC", "Startup"),
-        join(FRAMEWORK_DIR, "system", chip_series, "SRC", "Peripheral", "inc"),
-        join(FRAMEWORK_DIR, "system", chip_series, "SRC", "Peripheral", "src"),
+        CORE_DIR,
+        join(CORE_DIR, "avr"),
+        join(CORE_DIR, "ch32"),
+        join(CORE_DIR, "ch32", "lib"),
+        join(SYSTEM_DIR, "USER"),
+        join(SYSTEM_DIR, "SRC", "Core"),
+        join(SYSTEM_DIR, "SRC", "Debug"),
+        join(SYSTEM_DIR, "SRC", "Startup"),
+        join(SYSTEM_DIR, "SRC", "Peripheral", "inc"),
+        join(SYSTEM_DIR, "SRC", "Peripheral", "src"),
+        VARIANT_DIR,
     ],
+    LINKFLAGS=common_flags + [
+        "-nostdlib",
+        "-Wl,--gc-sections",
+        "-Wl,--no-warn-rwx-segments",
+        "-Wl,--defsym=__FLASH_SIZE=%d" % board.get("upload.maximum_size"),
+        "-Wl,--defsym=__RAM_SIZE=%d" % board.get("upload.maximum_ram_size"),
+        '-Wl,-Map="%s"' % join("${BUILD_DIR}", "${PROGNAME}.map"),
+    ] + rtlib_ldflags,
+    LIBS=["gcc"],
+    LIBSOURCE_DIRS=[join(FRAMEWORK_DIR, "libraries")],
 )
-# Use exact same size regexes as the real core
-env.Replace(
-    SIZEPROGREGEX=r"^(?:\.text|\.data|\.rodata)\s+([0-9]+).*",
-    # excludes stack
-    SIZEDATAREGEXP=r"^(?:\.data|\.bss|\.noinit)\s+(\d+).*",
-)
 
-def configure_usb_flags(cpp_defines):
-    if any([x in cpp_defines for x in ("PIO_FRAMEWORK_ARDUINO_USBD", "PIO_FRAMEWORK_ARDUINO_USBFS", "PIO_FRAMEWORK_ARDUINO_USBHS")]):
-        env.Append(CPPPATH=[join(
-            FRAMEWORK_DIR, "libraries", "Adafruit_TinyUSB_Arduino", "src", "arduino")])
-        # automatically build with lib_archive = no to make weak linking work, needed for TinyUSB
-        env_section = "env:" + env["PIOENV"]
-        platform.config.set(env_section, "lib_archive", False)
-    else:
-        return  # nothing to do, bye
-    if "PIO_FRAMEWORK_ARDUINO_USBD" in cpp_defines:
-        env.Append(CPPDEFINES=[("CFG_TUD_WCH_USBIP_FSDEV", 1)])
-    elif "PIO_FRAMEWORK_ARDUINO_USBFS" in cpp_defines:
-        env.Append(CPPDEFINES=[("CFG_TUD_WCH_USBIP_USBFS", 1)])
-    elif "PIO_FRAMEWORK_ARDUINO_USBHS" in cpp_defines:
-        env.Append(CPPDEFINES=[("CFG_TUD_WCH_USBIP_USBHS", 1)])
-    # in any case, add standard flags
-    # preferably use USB information from arduino.openwch section,
-    # but fallback to sensible values derived from other parts otherwise.
-    usb_pid = board.get("build.arduino.openwch.usb_pid",
-                        board.get("build.hwids", [[0, 0]])[0][1])
-    usb_vid = board.get("build.arduino.openwch.usb_vid",
-                        board.get("build.hwids", [[0, 0]])[0][0])
-    usb_manufacturer = board.get(
-        "build.arduino.openwch.usb_manufacturer", board.get("vendor", "WCH"))
-    usb_product = board.get(
-        "build.arduino.openwch.usb_product", board.get("name", "CH32V"))
+# The ch32fun linker script of the core, not the platform's
+env.Replace(LDSCRIPT_PATH=join(SYSTEM_DIR, "SRC", "Ld", "generated_ch32fun.ld"))
 
-    env.Append(CPPDEFINES=[
-        "USBCON",
-        "USE_TINYUSB",
-        ("USB_VID", usb_vid),
-        ("USB_PID", usb_pid),
-        ("USB_MANUFACTURER", '\\"%s\\"' % usb_manufacturer),
-        ("USB_PRODUCT", '\\"%s\\"' % usb_product),
-    ])
-
-#
-# Process configuration flags
-#
-cpp_defines = env.Flatten(env.get("CPPDEFINES", []))
-# Ignore TinyUSB automatically if not active without requiring ldf_mode = chain+
-if not any([x in cpp_defines for x in ("PIO_FRAMEWORK_ARDUINO_USBD", "PIO_FRAMEWORK_ARDUINO_USBFS", "PIO_FRAMEWORK_ARDUINO_USBHS")]):
-    env_section = "env:" + env["PIOENV"]
-    ignored_libs = platform.config.get(env_section, "lib_ignore", [])
-    if not "Adafruit TinyUSB Library" in ignored_libs:
-        ignored_libs.append("Adafruit TinyUSB Library")
-    platform.config.set(env_section, "lib_ignore", ignored_libs)
-else:
-    # one of those macros was activated. explicitly add it to library dependencies.
-    env_section = "env:" + env["PIOENV"]
-    set_libs = platform.config.get(env_section, "lib_deps", [])
-    if not "Adafruit TinyUSB Library" in set_libs:
-        set_libs.append("Adafruit TinyUSB Library")
-    platform.config.set(env_section, "lib_deps", set_libs)
-
-# configure USB stuff
-configure_usb_flags(cpp_defines)
-
-#
-# Target: Build Core Library
-#
-
-libs = []
-
-variant = board.get("build.arduino.openwch.variant", board.get("build.variant", ""))
-if variant != "":
-    variants_dir = join(
-        "$PROJECT_DIR", board.get("build.variants_dir")) if board.get(
-            "build.variants_dir", "") else join(FRAMEWORK_DIR, "variants")
-    env.Append(
-        CPPPATH=[
-            join(variants_dir, variant)
-        ],
-        LDSCRIPT_PATH=join(FRAMEWORK_DIR, "system", chip_series, "SRC", "Ld", "Link.ld"),
-
-    )
-    env.BuildSources(
-        join("$BUILD_DIR", "FrameworkArduinoVariant"),
-        join(variants_dir, variant)
-    )
-
-# Startup files and debug.c require this to be built using BuildSources or with -Wl,-whole-archive
-pre_libs = "-lprintf" if not IS_MAC else ""
-env.Prepend(_LIBFLAGS="%s -Wl,--whole-archive " % pre_libs)
-env.Append(_LIBFLAGS=" -Wl,--no-whole-archive -lc")
-
-libs.append(env.BuildLibrary(
-    join("$BUILD_DIR", "FrameworkArduino"),
-    join(FRAMEWORK_DIR, "cores", "arduino"),
-))
-
-env.Prepend(LIBS=libs)
+# The IDE links the core with --whole-archive (the startup code and interrupt
+# handlers are otherwise dropped); building it as sources does the same.
+env.BuildSources(join("$BUILD_DIR", "FrameworkArduinoVariant"), VARIANT_DIR)
+env.BuildSources(join("$BUILD_DIR", "FrameworkArduino"), CORE_DIR)
