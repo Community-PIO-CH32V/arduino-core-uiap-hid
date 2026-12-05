@@ -249,7 +249,10 @@ void usb_pid_handle_data( uint32_t this_token, uint8_t * data, uint32_t which_da
 		else if( ist->reboot_armed )
 		{
 			uint32_t * base = __builtin_assume_aligned( data_in, 4 );
-			if( epno == 0 && base[0] == 0xaa3412fd && (base[1] & 0x00ffffff) == 0x00ddccbb )
+			// fd 12 34 aa bb cc dd, or 12 34 aa bb cc dd: on a descriptor
+			// without report IDs (WebHID, keyboard) the host sends no ID byte.
+			if( epno == 0 && ( ( base[0] == 0xaa3412fd && (base[1] & 0x00ffffff) == 0x00ddccbb ) ||
+			                   ( base[0] == 0xbbaa3412 && (base[1] & 0x0000ffff) == 0x0000ddcc ) ) )
 			{
 				e->count = 7;
 				ist->reboot_armed = 2;
@@ -344,7 +347,9 @@ void usb_pid_handle_data( uint32_t this_token, uint8_t * data, uint32_t which_da
 		{
 			// Class request (Will be writing)  This is hid_send_feature_report
 #if RV003USB_USE_REBOOT_FEATURE_REPORT
-			if( wvi == 0x000003fd ) ist->reboot_armed = 1;
+			// Feature report 0xFD, or a feature report without ID (the WebHID
+			// and keyboard descriptors have none), on any interface.
+			if( ( wvi & 0xffff ) == 0x03fd || ( wvi & 0xffff ) == 0x0300 ) ist->reboot_armed = 1;
 #endif
 #if RV003USB_HID_FEATURES
 			usb_handle_hid_set_report_start( e, wLength, wvi );
