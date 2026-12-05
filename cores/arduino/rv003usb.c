@@ -227,7 +227,13 @@ void usb_pid_handle_data( uint32_t this_token, uint8_t * data, uint32_t which_da
 	if( epno || ( !ist->setup_request && length > 3 )  )
 	{
 #if RV003USB_USE_REBOOT_FEATURE_REPORT
-		if( ist->reboot_armed )
+		if( ist->reboot_armed == 2 )
+		{
+			// The rest of a padded reboot report: Windows sends feature
+			// reports at the length of the largest one in the descriptor.
+			goto just_ack;
+		}
+		else if( ist->reboot_armed )
 		{
 			uint32_t * base = __builtin_assume_aligned( data_in, 4 );
 			if( epno == 0 && base[0] == 0xaa3412fd && (base[1] & 0x00ffffff) == 0x00ddccbb )
