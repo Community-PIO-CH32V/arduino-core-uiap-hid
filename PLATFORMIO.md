@@ -26,7 +26,22 @@ removed for PlatformIO's `.ino` conversion.
 ## Uploading without the button
 
 `pio run -t upload` uses minichlink and the board's USB bootloader
-(`1209:B803`). Normally you hold the button while plugging the board in.
+(`1209:B803`). If the bootloader cannot be reached, the upload prints
+
+    Bootloader 1209:b803 not found. Put the board into its bootloader now:
+    unplug it, then plug it back in while holding its bootloader/reset button.
+    Waiting up to 60 s (Ctrl+C to cancel)...
+
+and continues as soon as the bootloader appears (the board's upload
+settings pass `-W 60` to minichlink). Pressing the button while the board
+stays plugged in is not enough: the button resets the chip, but the D-
+pull-up is tied to 3V3, so the PC does not notice and the bootloader
+starts the sketch again.
+
+| Running sketch | Factory bootloader | Modified bootloader |
+|---|---|---|
+| `terminal`, `webhid` or `kbdweb` | re-plug with the button held | nothing to do |
+| `kbd`, `nousb`, crashed, other | re-plug with the button held | re-plug |
 
 Without the button, minichlink asks the running sketch to reboot into
 the bootloader (feature report `fd 12 34 aa bb cc dd`). That needs:
@@ -39,7 +54,7 @@ the bootloader (feature report `fd 12 34 aa bb cc dd`). That needs:
   into a PC, until something is uploaded or it is told to run.
 - USB mode `terminal`, `webhid` or `kbdweb`. In `kbd` there is no
   feature report Windows can send it to, and `nousb` has no USB.
-- The minichlink that platform-ch32v installs (tool-minichlink 0.1.261206
+- The minichlink that platform-ch32v installs (tool-minichlink 0.1.261207
   or newer). It also looks for `1209:D004` (the WebHID and keyboard
   modes) and tries every interface. Upstream minichlink only reboots
   `1209:D003` (terminal mode).
